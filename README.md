@@ -1,8 +1,8 @@
 # Orçamento Rápido de Reforma
 
-API que recebe a descrição de uma reforma em texto livre e devolve um orçamento preliminar por item.
+API que recebe a descrição de uma reforma em texto livre e devolve um levantamento preliminar por item, com preços da SINAPI.
 
-**Regra principal:** a IA só interpreta o texto (itens, quantidades, unidades). O preço vem sempre do código, consultando a tabela SINAPI. A IA nunca inventa preço.
+**Regra principal:** a IA só interpreta o texto (itens, quantidades, unidades) e escolhe um código entre candidatos. O preço vem sempre do código, consultando a tabela SINAPI. A IA nunca vê nem inventa preço.
 
 ## Status
 
@@ -10,9 +10,9 @@ API que recebe a descrição de uma reforma em texto livre e devolve um orçamen
 |---|---|
 | Estrutura da API, validação e testes | Pronto |
 | Integração com Gemini (extração de itens) | Pronto |
-| Preços da tabela SINAPI (DuckDB), busca de candidatos e escolha pelo modelo | Pronto, sem testes próprios ainda |
+| Preços da tabela SINAPI (DuckDB), busca de candidatos e escolha pelo modelo | Pronto, com testes (Gemini simulado) |
+| Medição da busca e da escolha (`avaliacao/`) | Script pronto; gabarito de casos ainda por preencher |
 | Composições da SINAPI (serviços com mão de obra) | Pendente |
-| Testes de `buscar_candidatos` e `escolher_codigos` | Pendente |
 | Front-end (React) e deploy | Pendente |
 
 A IA extrai itens, quantidades e unidades. O código busca candidatos na tabela SINAPI, o modelo escolhe um código entre eles sem ver preço e o preço vem do CSV. O modelo padrão é `gemini-3.8-flash` (`GEMINI_MODEL` no `.env`). Falha da IA responde 502, sem detalhe interno.
@@ -38,13 +38,36 @@ Documentação interativa: http://127.0.0.1:8000/docs
 { "descricao": "banheiro de 6 m², trocar piso, revestir paredes até 2,10 m, trocar louças" }
 ```
 
-Resposta: `itens` (com `descricao_sinapi`, `classificacao`, preço e total), `nao_orcados` (com o motivo), `total_estimado` e `todos_itens_precificados`. Descrição vazia ou com mais de 2000 caracteres retorna 422.
+Resposta:
+- `itens`: cada item orçado, com `descricao_sinapi`, `classificacao`, preço, total, `codigo_sinapi` e `candidatos_considerados` (os candidatos enviados ao modelo, sem preço)
+- `nao_orcados`: itens sem preço, com o motivo
+- `total_estimado`: soma dos itens orçados (parcial, veja Limitações)
+- `todos_itens_precificados`: `true` se houve ao menos um item orçado e nenhum ficou de fora
+
+Descrição vazia ou com mais de 2000 caracteres retorna 422.
 
 ## Como testar
 
 ```powershell
 python -m pytest
 ```
+
+Os testes não chamam o Gemini nem dependem do CSV real: usam respostas simuladas e `tests/fixtures/sinapi_mini.csv`.
+
+## Como medir
+
+A medição separa dois erros diferentes:
+- **Busca** (sem IA): o código correto estava entre os candidatos?
+- **Escolha** (com IA): quando estava, o modelo escolheu o certo?
+
+Preencha `avaliacao/casos.csv` (colunas `item;unidade;codigo_correto`; use `|` para códigos alternativos e `NENHUM` quando a tabela não tem o item) e rode, a partir da raiz do projeto:
+
+```powershell
+python -m avaliacao.medir
+python -m avaliacao.medir --com-ia
+```
+
+O primeiro comando mede a busca. O `--com-ia` também mede a escolha, chama o Gemini e requer `GEMINI_API_KEY`. Os resultados serão registrados aqui quando o gabarito estiver revisado.
 
 ## Estrutura
 
@@ -54,19 +77,20 @@ python -m pytest
 - `app/servico_sinapi.py`: carrega o CSV no DuckDB, busca candidatos por descrição e unidade e devolve o preço por código
 - `app/servico_orcamento.py`: busca candidatos, pede a escolha ao modelo, valida que o código está entre os candidatos e lê o preço da tabela
 - `data/insumos_limpos.csv`: insumos da SINAPI (Bahia, referência 2026-09, sem desoneração)
-- `tests/`: testes com Pytest; a chamada ao Gemini é simulada e há um CSV pequeno em `tests/fixtures/`
-- `avaliacao.py`: script que roda descrições de exemplo no endpoint, para a avaliação manual
+- `tests/`: testes com Pytest para extração, erros da API, endpoint, busca de candidatos e escolha pelo modelo
+- `avaliacao/`: medição da busca e da escolha contra um gabarito de casos
+- `avaliacao_endpoint.py`: roda descrições de exemplo no endpoint, para a avaliação manual
+- `diagnostico.py`: chama a extração direto e mostra o erro real do Gemini
 - `SPEC.md`: especificação do projeto
 
 ## Desenvolvimento com IA
 
-Projeto construído com Cursor, a partir do `SPEC.md`. Li cada alteração antes de aceitar. Os testes cobrem a extração, o tratamento de erros e o endpoint; a busca de candidatos e a escolha pelo modelo ainda não têm testes próprios (veja Limitações).
+Projeto construído com Cursor, a partir do `SPEC.md`. Li cada alteração antes de aceitar. Os testes cobrem a extração, o tratamento de erros, o endpoint, a busca de candidatos e a escolha pelo modelo (com o Gemini simulado).
 
 Correções e problemas que resolvi:
 - O comando de teste gerado (`pytest`) falhava com `ModuleNotFoundError`; troquei por `python -m pytest`.
-- A API devolvia 502 e a mensagem genérica (de propósito, para não vazar detalhes) escondia a causa. Escrevi um script de diagnóstico que chamava a extração direto e mostrava o erro real: 503 de alta demanda em um modelo e 404 de modelo descontinuado em outro.
-- Testei os modelos disponíveis na minha conta e troquei o modelo pela variável de ambiente `GEMINI_MODEL`, sem mexer no código. Depois atualizei o modelo padrão.
-- O `.env` só é lido ao iniciar o servidor; o `--reload` não o recarrega. Precisei reiniciar o uvicorn para a troca valer.
+- O caso do 502 está na seção abaixo.
+- O `.env` só é lido ao iniciar o servidor; o `--reload` não o recarrega. Precisei reiniciar o uvicorn para a troca de modelo valer.
 
 ## Como investiguei o 502
 
@@ -101,8 +125,12 @@ Para rodar o diagnóstico: `python diagnostico.py`
 
 É uma amostra pequena e a classificação é minha. Serve para mostrar o tipo de erro, não para medir precisão.
 
+**Limitações da medição (`avaliacao/`)**
+- A parte de escolha envia todos os casos numa única chamada ao modelo, e na API cada chamada tem poucos itens. O resultado pode diferir um pouco do uso real.
+- Casos `NENHUM` em que a busca devolve candidatos contam como falha de busca, e o modelo nunca é testado para responder `null` quando nada serve. Esse acerto não é medido.
+- O gabarito é feito por mim, e uma amostra pequena indica tendência, não precisão.
+
 **Outras limitações conhecidas**
 - O modelo escolhe variantes sem que o usuário peça (por exemplo, cerâmica em vez de porcelanato).
 - Unidades incompatíveis (como "2 metros" para uma bancada vendida em m² ou un) levam o item para "não orçado", e isso é intencional: prefiro não orçar a orçar errado.
 - Só existem preços da Bahia.
-- A busca de candidatos e a escolha pelo modelo ainda não têm testes próprios.
