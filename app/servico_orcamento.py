@@ -4,6 +4,7 @@ from app.schemas import (
     MOTIVO_FALHA_ESCOLHA,
     MOTIVO_SEM_ESCOLHA,
     MOTIVO_SEM_PRECO,
+    CandidatoConsiderado,
     ItemExtraido,
     ItemNaoOrcado,
     ItemOrcado,
@@ -29,14 +30,22 @@ ITENS_EXEMPLO: list[ItemExtraido] = [
 def calcular_orcamento(itens: list[ItemExtraido]) -> SaidaOrcamento:
     orcados: list[ItemOrcado] = []
     nao_orcados: list[ItemNaoOrcado] = []
-    fila: list[tuple[ItemExtraido, int | None]] = []
+    fila: list[tuple[ItemExtraido, int | None, list[CandidatoConsiderado]]] = []
     para_escolha: list[ItemComCandidatos] = []
     candidatos_por_indice: dict[int, dict[str, CandidatoSinapi]] = {}
 
     for item in itens:
         candidatos = buscar_candidatos(item.descricao, item.unidade)
+        candidatos_considerados = [
+            CandidatoConsiderado(
+                codigo=candidato.codigo,
+                descricao=candidato.descricao,
+                unidade=candidato.unidade,
+            )
+            for candidato in candidatos
+        ]
         if not candidatos:
-            fila.append((item, None))
+            fila.append((item, None, candidatos_considerados))
             continue
         indice = len(para_escolha)
         candidatos_por_indice[indice] = {
@@ -58,7 +67,7 @@ def calcular_orcamento(itens: list[ItemExtraido]) -> SaidaOrcamento:
                 ],
             )
         )
-        fila.append((item, indice))
+        fila.append((item, indice, candidatos_considerados))
 
     escolhas: dict[int, str | None] = {}
     falha_escolha = False
@@ -68,15 +77,23 @@ def calcular_orcamento(itens: list[ItemExtraido]) -> SaidaOrcamento:
         except ErroExtracaoIA:
             falha_escolha = True
 
-    for item, indice in fila:
+    for item, indice, candidatos_considerados in fila:
         if indice is None:
             nao_orcados.append(
-                ItemNaoOrcado(descricao=item.descricao, motivo=MOTIVO_SEM_PRECO)
+                ItemNaoOrcado(
+                    descricao=item.descricao,
+                    motivo=MOTIVO_SEM_PRECO,
+                    candidatos_considerados=candidatos_considerados,
+                )
             )
             continue
         if falha_escolha:
             nao_orcados.append(
-                ItemNaoOrcado(descricao=item.descricao, motivo=MOTIVO_FALHA_ESCOLHA)
+                ItemNaoOrcado(
+                    descricao=item.descricao,
+                    motivo=MOTIVO_FALHA_ESCOLHA,
+                    candidatos_considerados=candidatos_considerados,
+                )
             )
             continue
 
@@ -84,14 +101,22 @@ def calcular_orcamento(itens: list[ItemExtraido]) -> SaidaOrcamento:
         candidato = candidatos_por_indice[indice].get(codigo or "")
         if candidato is None:
             nao_orcados.append(
-                ItemNaoOrcado(descricao=item.descricao, motivo=MOTIVO_SEM_ESCOLHA)
+                ItemNaoOrcado(
+                    descricao=item.descricao,
+                    motivo=MOTIVO_SEM_ESCOLHA,
+                    candidatos_considerados=candidatos_considerados,
+                )
             )
             continue
 
         preco = obter_preco(candidato.codigo)
         if preco is None:
             nao_orcados.append(
-                ItemNaoOrcado(descricao=item.descricao, motivo=MOTIVO_SEM_PRECO)
+                ItemNaoOrcado(
+                    descricao=item.descricao,
+                    motivo=MOTIVO_SEM_PRECO,
+                    candidatos_considerados=candidatos_considerados,
+                )
             )
             continue
 
@@ -108,6 +133,7 @@ def calcular_orcamento(itens: list[ItemExtraido]) -> SaidaOrcamento:
                 preco_unitario=float(preco),
                 total=float(total),
                 codigo_sinapi=candidato.codigo,
+                candidatos_considerados=candidatos_considerados,
             )
         )
 

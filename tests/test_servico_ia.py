@@ -97,6 +97,42 @@ def test_json_fora_do_schema_falha(monkeypatch):
     assert len(cliente.chamadas) == 2
 
 
+# --- escolha de códigos SINAPI ---
+
+
+def item_com_candidatos() -> ItemComCandidatos:
+    return ItemComCandidatos(
+        indice=0,
+        descricao="Piso porcelanato",
+        quantidade=6,
+        unidade="m²",
+        candidatos=[
+            CandidatoEnviado(
+                codigo="1001",
+                descricao="PISO PORCELANATO ESMALTADO 60X60",
+                unidade="m2",
+            )
+        ],
+    )
+
+
+def test_escolher_codigos_aceita_codigo_candidato_valido(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cliente = instalar_cliente(
+        monkeypatch, ['{"escolhas":[{"indice":0,"codigo":"1001"}]}']
+    )
+
+    assert escolher_codigos([item_com_candidatos()]) == {0: "1001"}
+    assert len(cliente.chamadas) == 1
+
+
+def test_escolher_codigos_aceita_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    instalar_cliente(monkeypatch, ['{"escolhas":[{"indice":0,"codigo":null}]}'])
+
+    assert escolher_codigos([item_com_candidatos()]) == {0: None}
+
+
 # --- extração: erros de HTTP e timeout ---
 
 

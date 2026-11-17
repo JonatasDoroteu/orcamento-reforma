@@ -28,6 +28,12 @@ class ItemExtraido(BaseModel):
     unidade: str = Field(min_length=1)
 
 
+class CandidatoConsiderado(BaseModel):
+    codigo: str
+    descricao: str
+    unidade: str
+
+
 class ItemOrcado(BaseModel):
     descricao: str
     descricao_sinapi: str
@@ -37,11 +43,13 @@ class ItemOrcado(BaseModel):
     preco_unitario: float
     total: float
     codigo_sinapi: str
+    candidatos_considerados: list[CandidatoConsiderado] = Field(default_factory=list)
 
 
 class ItemNaoOrcado(BaseModel):
     descricao: str
     motivo: str
+    candidatos_considerados: list[CandidatoConsiderado] = Field(default_factory=list)
 
 
 class SaidaOrcamento(BaseModel):
